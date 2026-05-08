@@ -115,9 +115,14 @@ const SIMULATION_SYSTEM_PROMPT = `You are a health simulation engine. Given a pe
 function buildSimulationUserPrompt(
   habits: Habits,
   dimension: DimensionKey,
+  userContext?: string,
 ): string {
-  return `Given a person's habits, simulate the trajectory of ONE specific health dimension over 5 checkpoints (6mo, 1yr, 2yr, 3yr, 5yr). Each checkpoint must have a score 0-100 and a brief event description.
+  const contextBlock = userContext
+    ? `\nUser's scenario question: "${userContext}"\nFactor this scenario into your simulation.\n`
+    : "";
 
+  return `Given a person's habits, simulate the trajectory of ONE specific health dimension over 5 checkpoints (6mo, 1yr, 2yr, 3yr, 5yr). Each checkpoint must have a score 0-100 and a brief event description.
+${contextBlock}
 Habits: ${JSON.stringify(habits)}
 
 Dimension to simulate: ${dimension}
@@ -168,6 +173,7 @@ export async function extractHabits(text: string): Promise<ExtractionResult> {
 export async function simulateDimension(
   habits: Habits,
   dimension: DimensionKey,
+  userContext?: string,
 ): Promise<DimensionResult> {
   if (!habits || typeof habits !== "object") {
     throw new Error("Invalid input: habits must be an object");
@@ -178,7 +184,7 @@ export async function simulateDimension(
 
   const raw = await callLLM(
     SIMULATION_SYSTEM_PROMPT,
-    buildSimulationUserPrompt(habits, dimension),
+    buildSimulationUserPrompt(habits, dimension, userContext),
   );
   const parsed = parseJsonResponse<DimensionResult>(raw);
 

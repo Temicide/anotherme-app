@@ -10,16 +10,20 @@ import {
   type PixelGridData,
   type AnimationState,
   type Posture,
+  type BiometricData,
   CHECKPOINTS,
   DIMENSIONS,
   DIMENSION_COLORS,
   DIMENSION_LABELS,
 } from "@/lib/types";
+import { biometricsToHabits } from "@/lib/biometrics";
 import { getHealthState } from "@/lib/health";
 import PixelGrid from "@/components/PixelGrid";
 import DimensionChart from "@/components/DimensionChart";
 import TimelineScrubber from "@/components/TimelineScrubber";
 import HabitReviewForm from "@/components/HabitReviewForm";
+import PersonalDataSync from "@/components/PersonalDataSync";
+import BiometricReviewForm from "@/components/BiometricReviewForm";
 
 function makeGrid(palette: string[]): PixelGridData {
   const grid: PixelGridData = {};
@@ -49,9 +53,10 @@ function mapStateToAnim(stateName: string): AnimationState {
 }
 
 export default function Home() {
-  const [view, setView] = useState<AppView>("idle");
+  const [view, setView] = useState<AppView>("personal_data");
   const [inputText, setInputText] = useState("");
   const [extraction, setExtraction] = useState<ExtractionResult | null>(null);
+  const [biometricData, setBiometricData] = useState<BiometricData | null>(null);
   const [simulation, setSimulation] = useState<SimulationResult | null>(null);
   const [activeCheckpoint, setActiveCheckpoint] = useState<Checkpoint>("6mo");
   const [error, setError] = useState<string | null>(null);
@@ -59,8 +64,16 @@ export default function Home() {
   const handleExtract = async () => {
     if (!inputText.trim()) return;
     setError(null);
-    setView("reviewing");
 
+    // Biometric path: skip extraction, use derived habits + user prompt as context
+    if (biometricData) {
+      const habits = biometricsToHabits(biometricData);
+      await handleSimulate(habits, inputText.trim());
+      return;
+    }
+
+    // Text-only path: extract habits from the prompt
+    setView("reviewing");
     try {
       const res = await fetch("/api/extract", {
         method: "POST",
@@ -81,7 +94,7 @@ export default function Home() {
     }
   };
 
-  const handleSimulate = async (habits: Habits) => {
+  const handleSimulate = async (habits: Habits, userContext?: string) => {
     setError(null);
     setView("loading");
 
@@ -89,7 +102,10 @@ export default function Home() {
       const res = await fetch("/api/simulate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ habits }),
+        body: JSON.stringify({
+          habits,
+          ...(userContext ? { userContext } : {}),
+        }),
       });
 
       if (!res.ok) {
@@ -103,9 +119,19 @@ export default function Home() {
       setView("results");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Simulation failed");
-      setView("reviewing");
+      setView(extraction ? "reviewing" : "idle");
     }
   };
+
+  const handleBiometricSynced = useCallback((data: BiometricData) => {
+    setBiometricData(data);
+    setView("biometric_review");
+  }, []);
+
+  const handleBiometricReviewConfirm = useCallback((data: BiometricData) => {
+    setBiometricData(data);
+    setView("idle");
+  }, []);
 
   const handleCheckpointChange = useCallback((cp: Checkpoint) => {
     setActiveCheckpoint(cp);
@@ -133,15 +159,49 @@ export default function Home() {
         </div>
       )}
 
+      {/* PERSONAL DATA SYNC */}
+      {view === "personal_data" && (
+        <PersonalDataSync onSyncComplete={handleBiometricSynced} />
+      )}
+
+      {/* BIOMETRIC REVIEW */}
+      {view === "biometric_review" && biometricData && (
+        <div className="flex w-full max-w-2xl flex-1 flex-col px-4 py-8">
+          <BiometricReviewForm
+            data={biometricData}
+            onSubmit={handleBiometricReviewConfirm}
+            onBack={() => setView("personal_data")}
+          />
+        </div>
+      )}
+
       {/* IDLE */}
       {view === "idle" && (
         <div className="flex flex-1 flex-col items-center justify-center px-4">
           <h1 className="mb-2 text-3xl font-bold tracking-tight text-[#e5e5e5]">
             AnotherMe
           </h1>
-          <p className="mb-8 text-sm text-[#737373]">
+          <p className="mb-6 text-sm text-[#737373]">
             See what your daily habits do to your future self.
           </p>
+
+          {/* Biometric context banner */}
+          {biometricData ? (
+            <div className="mb-6 flex w-full max-w-xl items-center gap-3 rounded border border-cyan-800/40 bg-cyan-950/20 px-4 py-2.5">
+              <span className="font-mono text-xs text-cyan-500">✓ Biometric data synced</span>
+              <span className="flex-1 font-mono text-[11px] text-cyan-800">
+                Watch · Neural Helmet · DNA
+              </span>
+              <button
+                onClick={() => setView("biometric_review")}
+                className="font-mono text-[10px] text-cyan-700 underline hover:text-cyan-400 transition-colors"
+              >
+                edit
+              </button>
+            </div>
+          ) : (
+            <div className="mb-6 w-full max-w-xl" />
+          )}
 
           <div className="w-full max-w-xl">
             <textarea
@@ -152,7 +212,11 @@ export default function Home() {
                   handleExtract();
                 }
               }}
-              placeholder="What will happen to me if I sleep only 5 hours every day for the next 5 years?"
+              placeholder={
+                biometricData
+                  ? "What will happen if I also start exercising 5 days a week and sleep 8 hours?"
+                  : "What will happen to me if I sleep only 5 hours every day for the next 5 years?"
+              }
               className="h-32 w-full resize-none rounded-lg border border-[#1a1a1a] bg-[#111111] p-4 text-[#e5e5e5] placeholder-[#404040] outline-none transition-colors focus:border-[#737373]"
             />
             <div className="mt-3 flex justify-end">
@@ -278,9 +342,10 @@ export default function Home() {
             />
             <button
               onClick={() => {
-                setView("idle");
+                setView("personal_data");
                 setInputText("");
                 setExtraction(null);
+                setBiometricData(null);
                 setSimulation(null);
                 setError(null);
               }}
